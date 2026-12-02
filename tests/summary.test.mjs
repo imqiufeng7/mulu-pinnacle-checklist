@@ -35,3 +35,23 @@ test("總表的件數以數量加總，而非只算筆數", async () => {
   assert.deepEqual(errors, []);
   await context.close();
 });
+
+test("沒有任何天數的項目可在總表重新指定天數或刪除", async () => {
+  const { page, context, errors } = await openPage({
+    storage: seed([{ ...base, id: "orphan", name: "孤兒項目", qty: 1, days: [] }]),
+  });
+  await page.locator(".tab-btn", { hasText: "總表" }).click();
+  const row = page.locator(".sum-group").first();
+  await row.locator(".day-chip", { hasText: "Day 2" }).click();
+  assert.deepEqual(await page.evaluate(() => trip.items[0].days), ["day2"]);
+  await page.locator(".tab-btn", { hasText: "Day 2" }).first().click();
+  assert.equal(await page.locator(".item-row").count(), 1);
+  // 再把它變成孤兒，從總表刪除
+  await page.locator(".item-row .day-chip", { hasText: "Day 2" }).click();
+  await page.locator(".tab-btn", { hasText: "總表" }).click();
+  await page.locator(".sum-sub-row .icon-btn[title='刪除項目']").click();
+  await page.locator("#modal-confirm-btn").click();
+  assert.equal(await page.evaluate(() => trip.items.length), 0);
+  assert.deepEqual(errors, []);
+  await context.close();
+});

@@ -422,6 +422,7 @@ select.tag-select.rent_local{ background:var(--teal-bg); color:var(--teal); }
 .sum-sub-row .sum-days{ font-family:"Field Mono",ui-monospace,monospace; font-size:10.5px; color:var(--ink-faint); white-space:nowrap; }
 .sum-sub-row .sum-note{ color:var(--ink-faint); flex:1; min-width:0; }
 .sum-sub-row .check{ flex-direction:row; gap:4px; }
+.sum-orphan-days{ margin:0 0 6px 4px; }
 
 @media (max-width:520px){
   .daytabs{ padding:0 14px 12px; }
@@ -931,6 +932,8 @@ function renderDayPanel(dayId){
 function summarySubRow(item){
   const st = getItemCheck(item.id);
   const primaryOut = mode === "outbound";
+  // 沒有任何天數的項目不會出現在任何一天的分頁，只能在總表重新指定天數或刪除
+  const orphan = item.days.length === 0;
   const dayLabels = item.days.map(id => { const d = trip.dayDefs.find(x=>x.id===id); return d ? d.label : null; }).filter(Boolean).join("、") || "未指定天數";
   return `
   <div class="sum-sub-row">
@@ -939,7 +942,9 @@ function summarySubRow(item){
     <span class="tag ${item.source}">${SOURCE_LABEL[item.source]}</span>
     <span class="sum-days">${esc(dayLabels)}</span>
     <span class="sum-note">${esc(item.note)}</span>
-  </div>`;
+    ${orphan ? `<button class="icon-btn" title="刪除項目" onclick="deleteItem('${item.id}')">${TRASH_SVG}</button>` : ""}
+  </div>
+  ${orphan ? `<div class="days-chips sum-orphan-days">${trip.dayDefs.map(d => `<button type="button" class="day-chip" onclick="toggleItemDay('${item.id}','${d.id}')">${esc(d.label)}</button>`).join("")}</div>` : ""}`;
 }
 
 // 數量欄位是自由輸入的文字（例如「2」「2雙」），取開頭的正數；無法解析時視為 1 件
