@@ -607,19 +607,104 @@ const STORAGE_CHECKS_KEY = "mulu-pinnacle-checks-v3";
 const STORAGE_MODE_KEY = "mulu-pinnacle-mode-v3";
 const STORAGE_TAB_KEY = "mulu-pinnacle-tab-v3";
 
-function cloneDefault(){ return JSON.parse(JSON.stringify(DEFAULT_TRIP)); }
+const SOURCE_LABEL = { bring_tw:"帶自台灣", buy_tw:"台灣先買", buy_local:"當地購買", rent_local:"當地租借" };
+const AFTER_LABEL = { bring_home:"帶回台灣", leave_local:"當地處理掉", consumed:"消耗品用完", return_rental:"歸還租借物" };
+const OUT_HELP = {
+  bring_tw:"出發前：從台灣帶來，打包進背包",
+  buy_tw:"出發前：建議先在台灣買齊",
+  buy_local:"不用打包：抵達當地後現場購買",
+  rent_local:"不用打包：抵達當地現場租借"
+};
+const RET_HELP = {
+  bring_home:"回程確認：還在行李裡，準備帶回台灣",
+  leave_local:"回程確認：已在當地處理掉（丟棄／送人／留下）",
+  consumed:"回程確認：已用完，不用再帶",
+  return_rental:"回程確認：已歸還租借物並取回押金"
+};
+const SLOT_LABEL = { body:"身上穿", pack:"背包內" };
 
-let trip;
-try{
-  const raw = localStorage.getItem(STORAGE_TRIP_KEY);
-  trip = raw ? JSON.parse(raw) : cloneDefault();
-}catch(e){ trip = cloneDefault(); }
-if(!trip || !Array.isArray(trip.items) || !Array.isArray(trip.dayDefs) || !Array.isArray(trip.pretrip)){
-  trip = cloneDefault();
+function cloneDefault(){ return JSON.parse(JSON.stringify(DEFAULT_TRIP)); }
+function uid(){ return "id" + Date.now().toString(36) + Math.random().toString(36).slice(2,7); }
+
+// id 會被直接放進 onclick 屬性與 CSS 選擇器，只允許安全字元；
+// 來自 localStorage 或「匯入備份」的資料都視為不可信，載入前一律正規化，
+// 避免惡意備份文字（例如 id 內含 '); 或 "）造成跨站腳本執行或整頁當掉。
+const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+function isPlainObject(v){ return v !== null && typeof v === "object" && !Array.isArray(v); }
+function toText(v){ return (typeof v === "string" || typeof v === "number") ? String(v) : ""; }
+function pickEnum(v, labels, fallback){ return Object.prototype.hasOwnProperty.call(labels, v) ? v : fallback; }
+
+/**
+ * 正規化行程資料；格式完全不符時回傳 null。
+ * idMap 會記錄被重新產生的 id（舊 → 新），供勾選紀錄同步搬移。
+ */
+function normalizeTrip(raw, idMap){
+  if(!isPlainObject(raw) || !Array.isArray(raw.items) || !Array.isArray(raw.dayDefs)) return null;
+  const used = new Set();
+  const dayIdMap = new Map();
+  const claimId = (orig) => {
+    const dup = used.has(orig);
+    let id = (typeof orig === "string" && SAFE_ID_RE.test(orig) && !dup) ? orig : uid();
+    while(used.has(id)) id = uid();
+    used.add(id);
+    // 重複 id 的後者改用新 id，但不搬移勾選（勾選仍屬於第一個同 id 的項目）
+    if(idMap && typeof orig === "string" && orig !== id && !dup && !idMap.has(orig)) idMap.set(orig, id);
+    return id;
+  };
+  const dayDefs = raw.dayDefs.filter(isPlainObject).map(d => {
+    const id = claimId(d.id);
+    if(typeof d.id === "string" && !dayIdMap.has(d.id)) dayIdMap.set(d.id, id);
+    return { id, label: toText(d.label), subtitle: toText(d.subtitle) };
+  });
+  const pretrip = (Array.isArray(raw.pretrip) ? raw.pretrip : []).filter(isPlainObject).map(t => ({
+    id: claimId(t.id), name: toText(t.name), note: toText(t.note)
+  }));
+  const items = raw.items.filter(isPlainObject).map(it => {
+    const days = [];
+    (Array.isArray(it.days) ? it.days : []).forEach(d => {
+      const mapped = dayIdMap.get(d);
+      if(mapped && !days.includes(mapped)) days.push(mapped);
+    });
+    return {
+      id: claimId(it.id),
+      name: toText(it.name),
+      note: toText(it.note),
+      qty: (typeof it.qty === "string" || typeof it.qty === "number") ? it.qty : 1,
+      source: pickEnum(it.source, SOURCE_LABEL, "bring_tw"),
+      after: pickEnum(it.after, AFTER_LABEL, "bring_home"),
+      slot: pickEnum(it.slot, SLOT_LABEL, "pack"),
+      days
+    };
+  });
+  return { dayDefs, pretrip, items };
 }
 
+/** 正規化勾選紀錄：只保留安全 id 與布林值欄位 */
+function normalizeChecks(raw, idMap){
+  const out = {};
+  if(!isPlainObject(raw)) return out;
+  Object.keys(raw).forEach(key => {
+    const id = (idMap && idMap.has(key)) ? idMap.get(key) : key;
+    const v = raw[key];
+    if(!SAFE_ID_RE.test(id) || !isPlainObject(v)) return;
+    const st = {};
+    ["out","ret","done"].forEach(k => { if(k in v) st[k] = v[k] === true; });
+    out[id] = st;
+  });
+  return out;
+}
+
+let trip;
 let checks;
-try{ checks = JSON.parse(localStorage.getItem(STORAGE_CHECKS_KEY) || "{}"); }catch(e){ checks = {}; }
+{
+  const idMap = new Map();
+  try{
+    const raw = localStorage.getItem(STORAGE_TRIP_KEY);
+    trip = raw ? normalizeTrip(JSON.parse(raw), idMap) : null;
+  }catch(e){ trip = null; }
+  if(!trip) trip = cloneDefault();
+  try{ checks = normalizeChecks(JSON.parse(localStorage.getItem(STORAGE_CHECKS_KEY) || "{}"), idMap); }catch(e){ checks = {}; }
+}
 
 let mode = localStorage.getItem(STORAGE_MODE_KEY) || "outbound";
 let activeTab = localStorage.getItem(STORAGE_TAB_KEY) || "pretrip";
@@ -635,7 +720,6 @@ function saveActiveTab(){ try{ localStorage.setItem(STORAGE_TAB_KEY, activeTab);
 function getItemCheck(id){ if(!checks[id]) checks[id] = {out:false, ret:false}; return checks[id]; }
 function getTaskCheck(id){ if(!checks[id]) checks[id] = {done:false}; return checks[id]; }
 
-function uid(){ return "id" + Date.now().toString(36) + Math.random().toString(36).slice(2,7); }
 function esc(str){ return String(str==null ? "" : str).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
 function escAttr(str){ return esc(str).replace(/"/g,"&quot;"); }
 function truncate(str,n){ str = str || ""; return str.length > n ? str.slice(0,n) + "…" : str; }
@@ -687,21 +771,6 @@ function showToast(message, isError){
   setTimeout(() => { t.classList.remove("show"); setTimeout(() => t.remove(), 300); }, 2600);
 }
 
-const SOURCE_LABEL = { bring_tw:"帶自台灣", buy_tw:"台灣先買", buy_local:"當地購買", rent_local:"當地租借" };
-const AFTER_LABEL = { bring_home:"帶回台灣", leave_local:"當地處理掉", consumed:"消耗品用完", return_rental:"歸還租借物" };
-const OUT_HELP = {
-  bring_tw:"出發前：從台灣帶來，打包進背包",
-  buy_tw:"出發前：建議先在台灣買齊",
-  buy_local:"不用打包：抵達當地後現場購買",
-  rent_local:"不用打包：抵達當地現場租借"
-};
-const RET_HELP = {
-  bring_home:"回程確認：還在行李裡，準備帶回台灣",
-  leave_local:"回程確認：已在當地處理掉（丟棄／送人／留下）",
-  consumed:"回程確認：已用完，不用再帶",
-  return_rental:"回程確認：已歸還租借物並取回押金"
-};
-const SLOT_LABEL = { body:"身上穿", pack:"背包內" };
 const TRASH_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13"/></svg>';
 const UP_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>';
 const DOWN_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>';
@@ -1106,11 +1175,11 @@ function importState(){
       if(!text){ showToast("沒有貼上任何內容", true); return; }
       try{
         const payload = JSON.parse(text);
-        if(payload.trip && Array.isArray(payload.trip.items) && Array.isArray(payload.trip.dayDefs)){
-          trip = payload.trip;
-        }
-        if(payload.checks) checks = payload.checks;
-        if(payload.mode) mode = payload.mode;
+        const idMap = new Map();
+        const nextTrip = normalizeTrip(payload && payload.trip, idMap);
+        if(nextTrip) trip = nextTrip;
+        if(payload && payload.checks) checks = normalizeChecks(payload.checks, idMap);
+        if(payload && payload.mode) mode = payload.mode;
         activeTab = "pretrip";
         saveTrip(); saveChecks(); saveActiveTab();
         localStorage.setItem(STORAGE_MODE_KEY, mode);
