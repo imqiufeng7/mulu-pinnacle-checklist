@@ -706,7 +706,8 @@ let checks;
   try{ checks = normalizeChecks(JSON.parse(localStorage.getItem(STORAGE_CHECKS_KEY) || "{}"), idMap); }catch(e){ checks = {}; }
 }
 
-let mode = localStorage.getItem(STORAGE_MODE_KEY) || "outbound";
+function normalizeMode(m, fallback){ return (m === "outbound" || m === "return") ? m : (fallback || "outbound"); }
+let mode = normalizeMode(localStorage.getItem(STORAGE_MODE_KEY));
 let activeTab = localStorage.getItem(STORAGE_TAB_KEY) || "pretrip";
 if(activeTab !== "pretrip" && activeTab !== "summary" && !trip.dayDefs.some(d => d.id === activeTab)){
   activeTab = "pretrip";
@@ -1177,9 +1178,11 @@ function importState(){
         const payload = JSON.parse(text);
         const idMap = new Map();
         const nextTrip = normalizeTrip(payload && payload.trip, idMap);
-        if(nextTrip) trip = nextTrip;
-        if(payload && payload.checks) checks = normalizeChecks(payload.checks, idMap);
-        if(payload && payload.mode) mode = payload.mode;
+        // 先完整驗證再一次套用：格式不符時不動到現有資料，也不誤報「匯入成功」
+        if(!nextTrip){ showToast("匯入失敗：內容不是本面板匯出的備份格式", true); return; }
+        trip = nextTrip;
+        checks = normalizeChecks(payload.checks, idMap);
+        mode = normalizeMode(payload.mode, mode);
         activeTab = "pretrip";
         saveTrip(); saveChecks(); saveActiveTab();
         localStorage.setItem(STORAGE_MODE_KEY, mode);
