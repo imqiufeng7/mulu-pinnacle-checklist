@@ -942,6 +942,13 @@ function summarySubRow(item){
   </div>`;
 }
 
+// 數量欄位是自由輸入的文字（例如「2」「2雙」），取開頭的正數；無法解析時視為 1 件
+function parseQty(q){
+  const m = /^\s*(\d+(?:\.\d+)?)/.exec(toText(q));
+  const n = m ? Number(m[1]) : NaN;
+  return n > 0 ? n : 1;
+}
+
 function renderSummaryPanel(){
   const groups = new Map();
   trip.items.forEach(it => {
@@ -959,7 +966,7 @@ function renderSummaryPanel(){
       <div class="sum-group">
         <div class="sum-group-head">
           <span class="sum-group-name">${esc(name)}</span>
-          ${entries.length > 1 ? `<span class="sum-group-total">× ${entries.length}</span>` : ""}
+          ${(() => { const total = entries.reduce((sum, it) => sum + parseQty(it.qty), 0); return total > 1 ? `<span class="sum-group-total">× ${total}</span>` : ""; })()}
         </div>
         ${entries.map(summarySubRow).join("")}
       </div>`;
