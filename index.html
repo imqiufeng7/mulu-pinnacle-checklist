@@ -694,29 +694,45 @@ function normalizeChecks(raw, idMap){
   return out;
 }
 
+// localStorage 在隱私模式、沙箱 iframe 或空間已滿時可能丟出例外，一律經過這兩個包裝存取；
+// 寫入失敗時只提醒一次，讓使用者知道要靠「匯出備份」保存。
+let storageWarned = false;
+function storageGet(key){ try{ return localStorage.getItem(key); }catch(e){ return null; } }
+function storageSet(key, value){
+  try{ localStorage.setItem(key, value); return true; }
+  catch(e){
+    if(!storageWarned){
+      storageWarned = true;
+      setTimeout(() => showToast("無法寫入瀏覽器本機儲存空間，關閉頁面後變更會遺失，請記得「匯出備份」", true), 0);
+    }
+    return false;
+  }
+}
+
 let trip;
 let checks;
 {
   const idMap = new Map();
   try{
-    const raw = localStorage.getItem(STORAGE_TRIP_KEY);
+    const raw = storageGet(STORAGE_TRIP_KEY);
     trip = raw ? normalizeTrip(JSON.parse(raw), idMap) : null;
   }catch(e){ trip = null; }
   if(!trip) trip = cloneDefault();
-  try{ checks = normalizeChecks(JSON.parse(localStorage.getItem(STORAGE_CHECKS_KEY) || "{}"), idMap); }catch(e){ checks = {}; }
+  try{ checks = normalizeChecks(JSON.parse(storageGet(STORAGE_CHECKS_KEY) || "{}"), idMap); }catch(e){ checks = {}; }
 }
 
 function normalizeMode(m, fallback){ return (m === "outbound" || m === "return") ? m : (fallback || "outbound"); }
-let mode = normalizeMode(localStorage.getItem(STORAGE_MODE_KEY));
-let activeTab = localStorage.getItem(STORAGE_TAB_KEY) || "pretrip";
+let mode = normalizeMode(storageGet(STORAGE_MODE_KEY));
+let activeTab = storageGet(STORAGE_TAB_KEY) || "pretrip";
 if(activeTab !== "pretrip" && activeTab !== "summary" && !trip.dayDefs.some(d => d.id === activeTab)){
   activeTab = "pretrip";
 }
 let pendingFocusId = null;
 
-function saveTrip(){ try{ localStorage.setItem(STORAGE_TRIP_KEY, JSON.stringify(trip)); }catch(e){} }
-function saveChecks(){ try{ localStorage.setItem(STORAGE_CHECKS_KEY, JSON.stringify(checks)); }catch(e){} }
-function saveActiveTab(){ try{ localStorage.setItem(STORAGE_TAB_KEY, activeTab); }catch(e){} }
+function saveTrip(){ storageSet(STORAGE_TRIP_KEY, JSON.stringify(trip)); }
+function saveChecks(){ storageSet(STORAGE_CHECKS_KEY, JSON.stringify(checks)); }
+function saveActiveTab(){ storageSet(STORAGE_TAB_KEY, activeTab); }
+function saveMode(){ storageSet(STORAGE_MODE_KEY, mode); }
 
 function getItemCheck(id){ if(!checks[id]) checks[id] = {out:false, ret:false}; return checks[id]; }
 function getTaskCheck(id){ if(!checks[id]) checks[id] = {done:false}; return checks[id]; }
@@ -788,7 +804,7 @@ function slotOptions(current){
 
 function setMode(m){
   mode = m;
-  localStorage.setItem(STORAGE_MODE_KEY, m);
+  saveMode();
   document.getElementById("btn-outbound").classList.toggle("active", m === "outbound");
   document.getElementById("btn-return").classList.toggle("active", m === "return");
   render();
@@ -1185,7 +1201,7 @@ function importState(){
         mode = normalizeMode(payload.mode, mode);
         activeTab = "pretrip";
         saveTrip(); saveChecks(); saveActiveTab();
-        localStorage.setItem(STORAGE_MODE_KEY, mode);
+        saveMode();
         document.getElementById("btn-outbound").classList.toggle("active", mode === "outbound");
         document.getElementById("btn-return").classList.toggle("active", mode === "return");
         render();
